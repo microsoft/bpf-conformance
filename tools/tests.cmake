@@ -1,3 +1,6 @@
+# Copyright (c) Microsoft Corporation
+# SPDX-License-Identifier: MIT
+
 find_program(ECHO echo)
 
 add_test(
@@ -580,6 +583,63 @@ set_tests_properties(
   PROPERTIES
   WILL_FAIL TRUE
 )
+
+# Exercise the assembler directly, without a VM or kernel plugin.
+function(add_asm_test name assembly stream expected)
+  set(input "${CMAKE_CURRENT_BINARY_DIR}/${name}.asm")
+  file(WRITE "${input}" "${assembly}\n")
+  add_test(NAME bpf_asm_${name}
+    COMMAND "${CMAKE_COMMAND}" "-DBPF_ASM=$<TARGET_FILE:bpf_asm>" "-DINPUT=${input}"
+            "-D${stream}=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_assembly.cmake")
+endfunction()
+
+# Explicit labels take precedence on either side of the first exit.
+add_asm_test(exit_before "mov %r0, 1\nja exit\nexit:\nmov %r0, 2\nexit" OUTPUT
+  "b7 00 00 00 01 00 00 00 05 00 00 00 00 00 00 00 b7 00 00 00 02 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_after "ja exit\nexit\nexit:\nmov %r0, 2\nexit" OUTPUT
+  "05 00 01 00 00 00 00 00 95 00 00 00 00 00 00 00 b7 00 00 00 02 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_implicit "ja exit\nmov %r0, 0\nexit\nexit" OUTPUT
+  "05 00 01 00 00 00 00 00 b7 00 00 00 00 00 00 00 95 00 00 00 00 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_duplicate "exit:\nexit\nexit:\nexit" ERROR
+  "Duplicate label (exit) detected at line 1 (previous declaration at line 0)")
+add_asm_test(exit_missing "ja exit" ERROR "Invalid label: exit")
+
+add_asm_test(inline_label "start: mov %r0, 42\nexit" OUTPUT "b7 00 00 00 2a 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(inline_invalid "start: bogus\nexit" ERROR "Invalid mnemonic: bogus")
+add_asm_test(inline_empty "start: \t\nend: # comment\nexit" OUTPUT "95 00 00 00 00 00 00 00")
+
+# Jump over both slots of lddw, then call back to its first slot.
+string(CONCAT inline_targets_hex
+  "05 00 02 00 00 00 00 00 18 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 "
+  "85 10 00 00 fd ff ff ff 95 00 00 00 00 00 00 00")
+add_asm_test(inline_targets "ja next\nback: lddw %r0, 1\nnext: call local back\nexit" OUTPUT "${inline_targets_hex}")
+
+add_asm_test(numeric_imm32_suffix "mov %r0, 42abc" ERROR "Invalid numeric operand: 42abc")
+add_asm_test(numeric_semicolon "mov %r0, 42;exit" ERROR "Invalid numeric operand: 42;exit")
+add_asm_test(numeric_imm32_hex_suffix "mov %r0, 0x2az" ERROR "Invalid numeric operand: 0x2az")
+add_asm_test(numeric_imm64_suffix "lddw %r0, 42abc" ERROR "Invalid numeric operand: 42abc")
+add_asm_test(numeric_imm64_negative "lddw %r0, -42abc" ERROR "Invalid numeric operand: -42abc")
+add_asm_test(numeric_imm64_hex_suffix "lddw %r0, 0x2az" ERROR "Invalid numeric operand: 0x2az")
+add_asm_test(numeric_jump_suffix "ja +1abc" ERROR "Invalid numeric operand: +1abc")
+add_asm_test(numeric_memory_suffix "ldxb %r0, [%r1+0x1z]" ERROR "Invalid numeric operand: +0x1z")
+add_asm_test(numeric_unclosed "ldxb %r0, [%r1+1" ERROR "Failed to decode register and offset: [%r1+1")
+add_asm_test(numeric_after_memory "ldxb %r0, [%r1+1]x" ERROR "Failed to decode register and offset: [%r1+1]x")
+add_asm_test(numeric_extra_bracket "ldxb %r0, [%r1]+8]" ERROR "Failed to decode register and offset: [%r1]+8]")
+add_asm_test(numeric_no_digits "mov %r0, xyz" ERROR "Invalid numeric operand: xyz")
+add_asm_test(numeric_memory "ldxb %r0, [%r1+0x2a]" OUTPUT "71 10 2a 00 00 00 00 00")
+add_asm_test(numeric_store "stw [%r10-8], 42" OUTPUT "62 0a f8 ff 2a 00 00 00")
+add_asm_test(numeric_imm32_min "mov %r0, -2147483648" OUTPUT "b7 00 00 00 00 00 00 80")
+add_asm_test(numeric_imm32_bits "mov %r0, 0xffffffff" OUTPUT "b7 00 00 00 ff ff ff ff")
+add_asm_test(numeric_imm64_min "lddw %r0, -9223372036854775808" OUTPUT
+  "18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80")
+add_asm_test(numeric_imm64_max "lddw %r0, 18446744073709551615" OUTPUT
+  "18 00 00 00 ff ff ff ff 00 00 00 00 ff ff ff ff")
+add_asm_test(numeric_offset_min "ja -32768" OUTPUT "05 00 00 80 00 00 00 00")
+add_asm_test(numeric_offset_bits "ja +0xffff" OUTPUT "05 00 ff ff 00 00 00 00")
+add_asm_test(numeric_offset_range "ja +32768" ERROR "Offset out of 16-bit range: +32768")
+add_asm_test(numeric_imm32_range "mov %r0, 2147483648" ERROR "Immediate out of 32-bit range: 2147483648")
+add_asm_test(numeric_imm64_range "lddw %r0, 18446744073709551616" ERROR
+  "Numeric operand out of range: 18446744073709551616")
 
 # Test invalid hex bytes to cover parse_hex_string exception handler
 add_test(
