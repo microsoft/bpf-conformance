@@ -572,7 +572,7 @@ typedef class _bpf_assembler
     std::vector<ebpf_inst>
     assemble(std::istream& input)
     {
-        size_t exit_count = 0;
+        std::optional<size_t> first_exit;
         _jump_instructions.clear();
         _labels.clear();
         std::vector<ebpf_inst> output;
@@ -607,10 +607,8 @@ typedef class _bpf_assembler
                 continue;
             }
 
-            // Add a default exit label for the first exit statement.
-            if (mnemonic == "exit" && exit_count == 0) {
-                _labels[mnemonic] = output.size();
-                exit_count++;
+            if (mnemonic == "exit" && !first_exit) {
+                first_exit = output.size();
             }
 
             // Assume not a jump instruction.
@@ -682,6 +680,11 @@ typedef class _bpf_assembler
                     output.emplace_back(inst);
                 }
             }
+        }
+
+        // Default to the first exit only if no explicit exit label was defined.
+        if (first_exit) {
+            _labels.try_emplace("exit", *first_exit);
         }
 
         // Fixup jump instructions.

@@ -1,3 +1,6 @@
+# Copyright (c) Microsoft Corporation
+# SPDX-License-Identifier: MIT
+
 find_program(ECHO echo)
 
 add_test(
@@ -580,6 +583,26 @@ set_tests_properties(
   PROPERTIES
   WILL_FAIL TRUE
 )
+
+# Exercise the assembler directly, without a VM or kernel plugin.
+function(add_asm_test name assembly stream expected)
+  set(input "${CMAKE_CURRENT_BINARY_DIR}/${name}.asm")
+  file(WRITE "${input}" "${assembly}\n")
+  add_test(NAME bpf_asm_${name}
+    COMMAND "${CMAKE_COMMAND}" "-DBPF_ASM=$<TARGET_FILE:bpf_asm>" "-DINPUT=${input}"
+            "-D${stream}=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_assembly.cmake")
+endfunction()
+
+# Explicit labels take precedence on either side of the first exit.
+add_asm_test(exit_before "mov %r0, 1\nja exit\nexit:\nmov %r0, 2\nexit" OUTPUT
+  "b7 00 00 00 01 00 00 00 05 00 00 00 00 00 00 00 b7 00 00 00 02 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_after "ja exit\nexit\nexit:\nmov %r0, 2\nexit" OUTPUT
+  "05 00 01 00 00 00 00 00 95 00 00 00 00 00 00 00 b7 00 00 00 02 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_implicit "ja exit\nmov %r0, 0\nexit\nexit" OUTPUT
+  "05 00 01 00 00 00 00 00 b7 00 00 00 00 00 00 00 95 00 00 00 00 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(exit_duplicate "exit:\nexit\nexit:\nexit" ERROR
+  "Duplicate label (exit) detected at line 1 (previous declaration at line 0)")
+add_asm_test(exit_missing "ja exit" ERROR "Invalid label: exit")
 
 # Test invalid hex bytes to cover parse_hex_string exception handler
 add_test(
