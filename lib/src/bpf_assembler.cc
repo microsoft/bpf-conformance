@@ -4,6 +4,8 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 #include <variant>
 #include <sstream>
@@ -84,17 +86,41 @@ typedef class _bpf_assembler
     // jump to.
     std::vector<std::optional<std::string>> _jump_instructions{};
 
+    template <typename T>
+    static T
+    _parse_number(const std::string& str, int base = 10)
+    {
+        static_assert(std::is_same_v<T, int64_t> || std::is_same_v<T, uint64_t>);
+        size_t end = 0;
+        T value;
+        try {
+            if constexpr (std::is_signed_v<T>) {
+                value = std::stoll(str, &end, base);
+            } else {
+                value = std::stoull(str, &end, base);
+            }
+        } catch (const std::invalid_argument&) {
+            throw std::invalid_argument("Invalid numeric operand: " + str);
+        } catch (const std::out_of_range&) {
+            throw std::out_of_range("Numeric operand out of range: " + str);
+        }
+        if (end != str.size()) {
+            throw std::invalid_argument("Invalid numeric operand: " + str);
+        }
+        return value;
+    }
+
     uint64_t
     _decode_imm64(const std::string& str)
     {
-        // Accept either hex (treated as unsigned 64-bit) or signed decimal.
+        // Use signed conversion only for negative decimal literals.
         if (str.find("0x") != std::string::npos) {
-            return std::stoull(str, nullptr, 16);
+            return _parse_number<uint64_t>(str, 16);
         }
         if (str.starts_with("-")) {
-            return static_cast<uint64_t>(std::stoll(str));
+            return static_cast<uint64_t>(_parse_number<int64_t>(str));
         }
-        return std::stoull(str);
+        return _parse_number<uint64_t>(str);
     }
 
     uint32_t
@@ -102,13 +128,13 @@ typedef class _bpf_assembler
     {
         // The eBPF instruction immediate field is 32-bit. Do not silently truncate.
         if (str.find("0x") != std::string::npos) {
-            uint64_t value = std::stoull(str, nullptr, 16);
+            uint64_t value = _parse_number<uint64_t>(str, 16);
             if (value > std::numeric_limits<uint32_t>::max()) {
                 throw std::runtime_error(std::string("Immediate out of 32-bit range: ") + str);
             }
             return static_cast<uint32_t>(value);
         }
-        int64_t value = std::stoll(str);
+        int64_t value = _parse_number<int64_t>(str);
         if (value < std::numeric_limits<int32_t>::min() || value > std::numeric_limits<int32_t>::max()) {
             throw std::runtime_error(std::string("Immediate out of 32-bit range: ") + str);
         }
@@ -120,13 +146,13 @@ typedef class _bpf_assembler
     {
         // The eBPF instruction offset field is 16-bit signed. Do not silently truncate.
         if (str.find("0x") != std::string::npos) {
-            uint64_t value = std::stoull(str, nullptr, 16);
+            uint64_t value = _parse_number<uint64_t>(str, 16);
             if (value > std::numeric_limits<uint16_t>::max()) {
                 throw std::runtime_error(std::string("Offset out of 16-bit range: ") + str);
             }
             return static_cast<int16_t>(static_cast<uint16_t>(value));
         }
-        int64_t value = std::stoll(str);
+        int64_t value = _parse_number<int64_t>(str);
         if (value < std::numeric_limits<int16_t>::min() || value > std::numeric_limits<int16_t>::max()) {
             throw std::runtime_error(std::string("Offset out of 16-bit range: ") + str);
         }
@@ -157,23 +183,19 @@ typedef class _bpf_assembler
     std::tuple<uint8_t, int16_t>
     _decode_register_and_offset(const std::string& operand)
     {
-        auto reg_start = operand.find('[');
-        auto reg_end = operand.find('+');
-        reg_end = (reg_end != std::string::npos) ? reg_end : operand.find('-');
-        reg_end = (reg_end != std::string::npos) ? reg_end : operand.find(']');
-
-        if (reg_start == std::string::npos || reg_end == std::string::npos) {
+        const auto reg_start = operand.find('[');
+        const auto close = operand.find(']');
+        if (reg_start == std::string::npos || close == std::string::npos || close + 1 != operand.size()) {
             throw std::runtime_error(std::string("Failed to decode register and offset: ") + operand);
         }
 
-        if (operand.substr(reg_end).starts_with(']')) {
-            return std::make_tuple<uint8_t, int16_t>(
-                _decode_register(operand.substr(reg_start + 1, reg_end - reg_start - 1)), 0);
-        } else {
-            return std::make_tuple<uint8_t, int16_t>(
-                _decode_register(operand.substr(reg_start + 1, reg_end - reg_start - 1)),
-                _decode_offset(operand.substr(reg_end)));
+        const auto reg_end = operand.find_first_of("+-]");
+        const auto reg = _decode_register(operand.substr(reg_start + 1, reg_end - reg_start - 1));
+        if (reg_end == close) {
+            return {reg, 0};
         }
+        const auto offset = operand.substr(reg_end, close - reg_end);
+        return {reg, _decode_offset(offset)};
     }
 
     bpf_encode_result_t
