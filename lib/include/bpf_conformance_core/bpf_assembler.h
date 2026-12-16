@@ -10,6 +10,8 @@
 /**
  * @brief Accept an input stream containing BPF instructions and return a vector of ebpf_inst.
  *
+ * A label may appear alone or before an instruction separated by whitespace.
+ * A label followed only by a # comment also emits no instruction.
  * An explicit exit: label takes precedence over the implicit target at the first exit instruction.
  *
  * @param[in] input Input stream containing BPF instructions to assemble.

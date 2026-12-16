@@ -587,14 +587,6 @@ typedef class _bpf_assembler
             if (!(line_stream >> mnemonic)) {
                 continue;
             }
-            // Use operator>> to skip repeated whitespace and avoid generating empty operands.
-            while (line_stream >> operand) {
-                if (operand.ends_with(',')) {
-                    operand = operand.substr(0, operand.length() - 1);
-                }
-                operands.emplace_back(operand);
-            }
-
             // Check for labels.
             if (mnemonic.ends_with(':')) {
                 auto label =  mnemonic.substr(0, mnemonic.length() - 1);
@@ -604,7 +596,18 @@ typedef class _bpf_assembler
                     throw std::runtime_error(ss.str());
                 }
                 _labels[label] = output.size();
-                continue;
+                // Keep accepting a label followed only by a # comment in standalone assembly.
+                if (!(line_stream >> mnemonic) || mnemonic.starts_with('#')) {
+                    continue;
+                }
+            }
+
+            // Use operator>> to skip repeated whitespace and avoid generating empty operands.
+            while (line_stream >> operand) {
+                if (operand.ends_with(',')) {
+                    operand = operand.substr(0, operand.length() - 1);
+                }
+                operands.emplace_back(operand);
             }
 
             if (mnemonic == "exit" && !first_exit) {

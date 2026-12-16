@@ -604,6 +604,16 @@ add_asm_test(exit_duplicate "exit:\nexit\nexit:\nexit" ERROR
   "Duplicate label (exit) detected at line 1 (previous declaration at line 0)")
 add_asm_test(exit_missing "ja exit" ERROR "Invalid label: exit")
 
+add_asm_test(inline_label "start: mov %r0, 42\nexit" OUTPUT "b7 00 00 00 2a 00 00 00 95 00 00 00 00 00 00 00")
+add_asm_test(inline_invalid "start: bogus\nexit" ERROR "Invalid mnemonic: bogus")
+add_asm_test(inline_empty "start: \t\nend: # comment\nexit" OUTPUT "95 00 00 00 00 00 00 00")
+
+# Jump over both slots of lddw, then call back to its first slot.
+string(CONCAT inline_targets_hex
+  "05 00 02 00 00 00 00 00 18 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 "
+  "85 10 00 00 fd ff ff ff 95 00 00 00 00 00 00 00")
+add_asm_test(inline_targets "ja next\nback: lddw %r0, 1\nnext: call local back\nexit" OUTPUT "${inline_targets_hex}")
+
 # Test invalid hex bytes to cover parse_hex_string exception handler
 add_test(
   NAME bpf_disasm_invalid_hex
